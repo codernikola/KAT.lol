@@ -16,9 +16,7 @@ local UI = NikoletoScripts.UI
 local Window = Utils.CreateWindow(UI)
 
 local GenerateGUID = Utils.GenerateGUID
-local SetEnabled = Utils.SetEnabled
 local Create = Utils.Create
-local GetDistanceSquared = Utils.GetDistanceSquared
 
 local ExecutorName = NikoletoScripts.ExecutorName()
 local ExecutorFunctions = NikoletoScripts.ExecutorFunctions
@@ -30,51 +28,34 @@ local hookmetamethod = (not ExecutorName:lower():find("solara")) and ExecutorFun
 local getnamecallmethod = ExecutorFunctions.getnamecallmethod
 local getgc = ExecutorFunctions.getgc
 
-local GetGunState = ExecutorFunctions.getupvalues
-if not GetGunState then
-	local getupvalue = ExecutorFunctions.getupvalue
-	if getupvalue then
-		GetGunState = function(Function)
-			if not Function then
-				return
-			end
+local getupvalues = ExecutorFunctions.getupvalues
+local getupvalue = ExecutorFunctions.getupvalue
+local getsenv = ExecutorFunctions.getsenv
 
-			local GunState
-			for Index = 1, 11 do
-				local Success, Upvalue = pcall(getupvalue, Function, Index)
-				if Success and type(Upvalue) == "table" and rawget(Upvalue, "LoadedAmmo") then
-					GunState = Upvalue
-					break
-				end
-			end
-
-			return GunState
-		end
+local function GetWeaponState(Function, Index)
+	if type(Function) ~= "function" then
+		return
 	end
-else
-	local getupvalues = GetGunState
-	GetGunState = function(Function)
-		if not Function then
-			return
-		end
 
-		local GunState
-		for _,Upvalue in next, getupvalues(Function) do
-			if type(Upvalue) == "table" and rawget(Upvalue, "LoadedAmmo") then
-				GunState = Upvalue
+	if getupvalues then
+		for _,Value in next, getupvalues(Function) do
+			if type(Value) == "table" and rawget(Value, Index) ~= nil then
+				return Value
+			end
+		end
+	elseif getupvalue then
+		for UpvalueIndex = 1, 36 do
+			local Success, Value = pcall(getupvalue, Function, UpvalueIndex)
+			if not Success then
 				break
 			end
+			if type(Value) == "table" and rawget(Value, Index) ~= nil then
+				return Value
+			end
 		end
-
-		return GunState
 	end
 end
 
-local getsenv = ExecutorFunctions.getsenv
-local getconnections = ExecutorFunctions.getconnections
-
-local MarketplaceService = ServiceManager.MarketplaceService
-local ReplicatedStorage = ServiceManager.ReplicatedStorage
 local UserInputService = ServiceManager.UserInputService
 local HttpService = ServiceManager.HttpService
 local Lighting = ServiceManager.Lighting
@@ -88,7 +69,6 @@ local Camera = nil
 local ViewportSize = Vector2.zero
 local ScreenCenter = Vector2.zero
 local LocalPlayer = ServiceManager()
-local PlayerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
 local Mouse = LocalPlayer:GetMouse()
 local MouseLocation = UserInputService:GetMouseLocation()
 
@@ -121,7 +101,6 @@ local FixedBottomCenter = Vector2.zero
 local ChinaHatCFrameOffset = CFrame.new(0, 1.1, 0)
 
 local Aimbot = {
-	Scale = false,
 	Enabled = false,
 
 	Target = nil,
@@ -152,7 +131,6 @@ local Aimbot = {
 }
 
 local SilentAimbot = {
-	Scale = false,
 	Enabled = false,
 
 	AimPart = "Root",
@@ -174,7 +152,6 @@ local SilentAimbot = {
 }
 
 local TriggerBot = {
-	Scale = false,
 	Enabled = false,
 
 	Target = nil,
@@ -207,14 +184,15 @@ local AimbotFOVCircles = {
 }
 
 local RageBot = {
+	LastAttackTime = 0,
 	TargetCache = nil,
 	TargetPart = nil,
 
-	LastAttackTime = 0,
 	IsAttacking = false,
 
-	Scale = false,
 	Weapon = "Knife",
+	Generation = 0,
+	TargetIndex = 1,
 	AimPart = "Head",
 	MultiTarget = true,
 
@@ -222,16 +200,69 @@ local RageBot = {
 	WallCheck = true,
 	TeamCheck = false,
 
-	CustomTargetList = {},
 	MaxDistance = 2500,
 }
 
 local RageBotTargets = {}
-local RageBotArguments = {zSign = 1}
+local KnifeOverrides = {
+	CanThrow = true,
+	CanBackstab = false,
+	EquipTime = 0,
+	GrabTime = 0.1,
+	StabTime = 0,
+	EffectiveStabTime = 0,
+	ChargeTime = 0.01,
+	EffectiveChargeTime = 0.01,
+	MinimumChargeTime = 0,
+	SlashTime = 0
+}
+
+local RageKnifeOverrides = {
+	CanThrow = true,
+	EquipTime = 0,
+	SlashEquipDelay = 0,
+	GrabTime = 0,
+	ChargeTime = 1,
+	EffectiveChargeTime = 1,
+	StabTime = -10,
+	EffectiveStabTime = -10,
+	MinimumChargeTime = -999,
+	SlashTime = 0,
+	SlashCoolDownFactor = 0
+}
+
+local function ResetRageWeapon()
+	RageBot.LastAttackTime = 0
+	RageBot.Generation += 1
+	if RageBot.AttackThread then
+		task.cancel(RageBot.AttackThread)
+		RageBot.AttackThread = nil
+	end
+
+	if RageBot.Input then
+		RageBot.Input.M1Holding = false
+	end
+
+	if RageBot.Weapon == "Knife" and RageBot.State then
+		RageBot.State.IsCharging = false
+		RageBot.Environment.StopAnimation("Charge")
+		RageBot.Environment.StopAnimation("ChargeHold")
+	end
+
+	if RageBot.SavedSettings then
+		for Property in next, RageKnifeOverrides do
+			RageBot.Settings[Property] = RageBot.SavedSettings[Property]
+		end
+	end
+
+	RageBot.Tool, RageBot.Environment, RageBot.Settings = nil, nil, nil
+	RageBot.State, RageBot.Input, RageBot.SavedSettings = nil, nil, nil
+	RageBot.TargetCache, RageBot.TargetPart = nil, nil
+	RageBot.IsAttacking = false
+end
+
 
 local HitConfiguration = {
-	Scale = false,
-
 	Marker = {
 		Enabled = false,
 		Color = Color3.fromRGB(255, 255, 255),
@@ -283,7 +314,6 @@ local HitSounds = {
 }
 
 local AntiAim = {
-	Scale = false,
 	Enabled = false,
 	Mode = "None",
 	SpinBot = 1
@@ -384,8 +414,6 @@ local CachedRaycastParams = RaycastParams.new()
 CachedRaycastParams.FilterType = Enum.RaycastFilterType.Blacklist
 CachedRaycastParams.IgnoreWater = true
 
-local CoolEmptyTable = {}
-
 local PlayerJoinLogs = false
 local PlayerLeaveLogs = false
 
@@ -398,6 +426,7 @@ local function UpdateCamera()
 	end
 
 	Camera = CurrentCamera
+	CachedRaycastParams.FilterDescendantsInstances = {LocalPlayer.Character, CurrentCamera, workspace:FindFirstChild("WorldIgnore")}
 	ViewportSize = CurrentCamera.ViewportSize
 	ScreenCenter = ViewportSize * 0.5
 	FixedBottomCenter = Vector2.new(ViewportSize.X * 0.5, ViewportSize.Y * 0.54054)
@@ -422,10 +451,12 @@ ConnectionManager:Connect(GenerateGUID(false), Mouse.Move:Connect(function()
 	MouseLocation = UserInputService:GetMouseLocation()
 end))
 
-ConnectionManager:Connect(GenerateGUID(false), LocalPlayer.CharacterAdded:Connect(function()
+ConnectionManager:Connect(GenerateGUID(false), LocalPlayer.CharacterAdded:Connect(function(Character)
+	CachedRaycastParams.FilterDescendantsInstances = {Character, Camera, workspace:FindFirstChild("WorldIgnore")}
+	ResetRageWeapon()
+	RageBot.TargetIndex = 1
 	table.clear(RageBotTargets)
 	RageBot.TargetPart = nil
-	RageBot.LastAttackTime = 0
 	RageBot.IsAttacking = false
 end))
 
@@ -437,14 +468,14 @@ local function GetSettingsShield()
     if not CachedRobloxGui or not CachedRobloxGui.Parent then
         CachedRobloxGui = CoreGui:FindFirstChild("RobloxGui")
         if not CachedRobloxGui then
-            return nil
+            return
         end
     end
 
     if not CachedClippingShield or not CachedClippingShield.Parent then
         CachedClippingShield = CachedRobloxGui:FindFirstChild("SettingsClippingShield")
         if not CachedClippingShield then
-            return nil
+            return
         end
     end
 
@@ -454,14 +485,14 @@ end
 
 local function IsEnemy(Player)
 	if not Player then
-		return false
+		return
 	end
 
 	if #Teams:GetTeams() <= 1 or Player.Team ~= LocalPlayer.Team then
 		return true
 	end
 
-	return false
+	return
 end
 
 local function IsDead(Character, Cache)
@@ -474,21 +505,52 @@ local function IsDead(Character, Cache)
 		return true
 	end
 
-	return false
+	return
 end
 
-local function CanHit(TargetPosition, Character)
-	if not LocalHead then
-		return false
+local function CanHit(TargetPosition, Character, Origin)
+	Origin = Origin or (LocalHead and LocalHead.Position)
+	if not Origin then
+		return
 	end
 
-	local Origin = LocalHead.Position
-	local Result = workspace:Raycast(Origin, (TargetPosition - Origin).Unit * 1000, CachedRaycastParams)
+	local Result = workspace:Raycast(Origin, TargetPosition - Origin, CachedRaycastParams)
 	if not Result then
 		return true
 	end
 
 	return Result.Instance and Result.Instance:IsDescendantOf(Character)
+end
+
+local WeaponOrigin = {}
+local function GetFireOrigin()
+	if not LocalHead then
+		return
+	end
+
+	local Tool = LocalCharacter and LocalCharacter:FindFirstChildOfClass("Tool")
+	local Server = Tool and Tool:FindFirstChild("RevolverServer")
+	if not Server or not getsenv then
+		table.clear(WeaponOrigin)
+		return LocalHead.Position
+	end
+
+	if WeaponOrigin.Tool ~= Tool then
+		local Client = Server:FindFirstChild("RevolverClient")
+		local Environment = Client and getsenv(Client)
+		if not Environment or not Environment.GetStartCF then
+			return LocalHead.Position
+		end
+		WeaponOrigin.Tool, WeaponOrigin.Environment = Tool, Environment
+		WeaponOrigin.Functions = GetWeaponState(Environment.FireWeapon, "RayCast")
+	end
+
+	local Start = WeaponOrigin.Environment.GetStartCF()
+	local Functions = WeaponOrigin.Functions
+	if Functions and Functions.RayCast(LocalHead.Position, Start.Position, (LocalHead.Position - Start.Position).Magnitude, Functions.GenerateIgnoreList({})) then
+		Start *= CFrame.new(0, 0, 0.8)
+	end
+	return Start.Position
 end
 
 local function WorldToViewportPoint(Position)
@@ -551,8 +613,7 @@ local function CachePlayer(Player)
 	local Character = Player.Character
 
 	if not Character then
-		ClearCache(Player)
-		return nil
+		return ClearCache(Player)
 	end
 
 	local Cache = CachedPlayers[Player] or {}
@@ -690,8 +751,6 @@ local function AddCache(Player)
 end
 
 ThreadManager:Start("CachedPlayers", function()
-	CachedRaycastParams.FilterDescendantsInstances = {LocalCharacter, Camera}
-
 	for _,Player in ipairs(Players:GetPlayers()) do
 		if Player == LocalPlayer then
 			continue
@@ -806,7 +865,7 @@ end or function()
 	UpdateFOVCircle(AimbotFOVCircles.Target, Aimbot.FOVCircle, Aimbot)
 end))
 
-local function CanRenderVisually(CanBeOptimized, Cache, Character, HeadPosition)
+local function CanRenderVisually(Cache, Character, HeadPosition)
 	if IsDead(Character, Cache) then
 		return false, Vector3.zero, nil
 	end
@@ -822,7 +881,7 @@ local function CanRenderVisually(CanBeOptimized, Cache, Character, HeadPosition)
 			return false, LocalHeadPosition, math.floor(Distance)
 		end
 
-		if ESPWallCheck and not (CanBeOptimized and CanHit(HeadPosition, Character)) then
+		if ESPWallCheck and not CanHit(HeadPosition, Character, Camera.CFrame.Position) then
 			return false, LocalHeadPosition, math.floor(Distance)
 		end
 	end
@@ -907,8 +966,6 @@ ConnectionManager:Connect(GenerateGUID(false), RunService.PreRender(function(Del
 	local CameraPosition = CameraCFrame.Position
 	local CameraLookVector = CameraCFrame.LookVector
 
-	local CanBeOptimized = ChamEnabled and not HeadTagEnabled and not TracerEnabled and not Box2DEnabled and not Box3DEnabled and not SkeletonEnabled
-
 	for Player = 1, PlayerCount do
 		local Cache = CachedPlayersList[Player]
 		local ESP = Cache.ESP
@@ -974,7 +1031,7 @@ ConnectionManager:Connect(GenerateGUID(false), RunService.PreRender(function(Del
 			continue
 		end
 
-		local CanRenderState, LocalHeadPosition, Distance = CanRenderVisually(CanBeOptimized, Cache, Character, HeadPosition)
+		local CanRenderState, LocalHeadPosition, Distance = CanRenderVisually(Cache, Character, HeadPosition)
 		if not CanRenderState then
 			if Cache.IsVisible then
 				Cache.ESP()
@@ -1507,7 +1564,7 @@ local function TriggerHitFunctions(PreviousHealth, Health, WorldPosition, Target
 					'<font color="%s">%s</font>', string.format("#%02X%02X%02X", Color.R * 255, Color.G * 255, Color.B * 255), HealthHit
 				) .. " health"
 			else
-				Description = FullName .. "Hit for " .. HealthHit .. " health"
+				Description = FullName .. " Hit for " .. HealthHit .. " health"
 			end
 
 			task.defer(function()
@@ -1759,28 +1816,111 @@ local function TriggerHitFunctions(PreviousHealth, Health, WorldPosition, Target
 	end
 end
 
+local AimPartNames = {
+	"Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"
+}
+
+local function GetAimPart(Cache, Selection, Origin, ScreenOrigin, WallCheck)
+	if Selection ~= "Best" and Selection ~= "Closest" then
+		return Cache[Selection]
+	end
+	if Selection == "Best" and not WallCheck then
+		return Cache.Head
+	end
+
+	local Character = Cache.Character
+	if not Character then
+		return
+	end
+
+	Origin = Origin or GetFireOrigin()
+	local ClosestPart, ClosestDistance = nil, math.huge
+	for _,Name in ipairs(AimPartNames) do
+		local Part = Cache[Name]
+		if not Part or Part.Parent ~= Character then
+			continue
+		end
+
+		if Selection == "Best" then
+			if CanHit(Part.Position, Character, Origin) then
+				return Part
+			end
+		else
+			local Screen, OnScreen = WorldToScreenPoint(Part.Position)
+			if OnScreen then
+				local Distance = (Screen - ScreenOrigin).Magnitude
+				if Distance < ClosestDistance and (not WallCheck or CanHit(Part.Position, Character, Origin)) then
+					ClosestPart, ClosestDistance = Part, Distance
+				end
+			end
+		end
+	end
+	return ClosestPart
+end
+
+local function GetRagePart(Cache, Origin)
+	return GetAimPart(Cache, RageBot.AimPart, Origin, nil, RageBot.WallCheck)
+end
+
 local function GetWorldPosition(Cache)
-	local AimPart = Cache[RageBot.AimPart]
+	local AimPart = GetRagePart(Cache)
 	if AimPart then
 		return AimPart.Position
 	end
-	return nil
 end
 
 local function CanUseWeapon()
 	if not LocalCharacter then
-		return false
+		return
 	end
 
 	local Tool = LocalCharacter:FindFirstChildOfClass("Tool")
 	if not Tool then
-		return false
+		return
 	end
 
-	return Tool:FindFirstChild(RageBot.Weapon .. "Server") ~= nil
+	return Tool:FindFirstChild("KnifeServer") ~= nil or Tool:FindFirstChild("RevolverServer") ~= nil
 end
 
-local function DisconnectHealthListeners()
+local function GetRageWeapon()
+	local Tool = LocalCharacter and LocalCharacter:FindFirstChildOfClass("Tool")
+	if RageBot.Tool == Tool and RageBot.Environment then
+		local Settings = RageBot.Weapon == "Knife" and RageBot.Environment.ClientKnifeSettings or RageBot.Environment.ClientWeaponSettings
+		if Settings == RageBot.Settings then
+			return RageBot.Environment
+		end
+	end
+
+	ResetRageWeapon()
+	local Server = Tool and (Tool:FindFirstChild("KnifeServer") or Tool:FindFirstChild("RevolverServer"))
+	local Client = Server and (Server:FindFirstChild("KnifeClient") or Server:FindFirstChild("RevolverClient"))
+	if not Client then
+		return
+	end
+
+	local Environment = getsenv(Client)
+	local IsKnife = Server.Name == "KnifeServer"
+	local Settings = IsKnife and Environment.ClientKnifeSettings or Environment.ClientWeaponSettings
+	local State = GetWeaponState(IsKnife and Environment.inputReleased or Environment.ON_TOOL_EQUIP, IsKnife and "IsCharging" or "LoadedAmmo")
+	local Input = GetWeaponState(IsKnife and Environment.inputDown or Environment.FireWeapon, "M1Holding")
+	if not Settings or not State or not Input then
+		return
+	end
+
+	RageBot.Tool, RageBot.Environment, RageBot.Settings = Tool, Environment, Settings
+	RageBot.State, RageBot.Input = State, Input
+	RageBot.Weapon = IsKnife and "Knife" or "Gun"
+
+	if IsKnife then
+		RageBot.SavedSettings = table.clone(Settings)
+		for Property, Value in next, RageKnifeOverrides do
+			Settings[Property] = Value
+		end
+	end
+	return Environment
+end
+
+local function DisconnectHealthConnections()
 	local Connections = HitConfiguration.Connections
 	for _,Connection in next, Connections do
 		if Connection and Connection.Connection then
@@ -1794,7 +1934,7 @@ local function DisconnectHealthListeners()
 	table.clear(HitConfiguration.SavedPositions)
 end
 
-local function AddHealthListener(Player, Cache)
+local function AddHealthConnection(Player, Cache)
 	local Humanoid = Cache and Cache.Humanoid
 	if not Humanoid then
 		return
@@ -1806,8 +1946,7 @@ local function AddHealthListener(Player, Cache)
 			if Connection.Connection then
 				Connection.Connection:Disconnect()
 			end
-			HitConfiguration.Connections[Player] = nil
-			Connection = nil
+			HitConfiguration.Connections[Player], Connection = nil, nil
 		else
 			return
 		end
@@ -1860,9 +1999,8 @@ local function RegisterPendingHit(Cache, Player, Health)
 
 	HitConfiguration.PendingHits[Player] = tick() + 1.1
 	HitConfiguration.SavedHealth[Player] = Health
-
 	HitConfiguration.SavedPositions[Player] = GetWorldPosition(Cache)
-	AddHealthListener(Player, Cache)
+	AddHealthConnection(Player, Cache)
 end
 
 local function HandleHitConfiguration()
@@ -1870,14 +2008,8 @@ local function HandleHitConfiguration()
 		return
 	end
 
-	if not HitConfiguration.Toggled then
-		DisconnectHealthListeners()
-		return
-	end
-
-	if not CanUseWeapon() then
-		DisconnectHealthListeners()
-		return
+	if not HitConfiguration.Toggled or not CanUseWeapon() then
+		return DisconnectHealthConnections()
 	end
 
 	local PendingHits = HitConfiguration.PendingHits
@@ -1890,7 +2022,7 @@ local function HandleHitConfiguration()
 	end
 
 	local Targets = {AddTarget = function(self, Cache)
-		if not Cache or not Cache.Character or not Cache[RageBot.AimPart] then
+		if not Cache or not Cache.Character or not GetRagePart(Cache) then
 			return
 		end
 
@@ -1941,11 +2073,110 @@ local function HandleHitConfiguration()
 	for _,Cache in next, Targets do
 		local Player = Cache.Player
 		HitConfiguration.SavedPositions[Player] = GetWorldPosition(Cache)
-		AddHealthListener(Player, Cache)
+		AddHealthConnection(Player, Cache)
 	end
 end
 
+local function UpdateRageBot()
+	if not RageBot.Toggled or not LocalCharacter or not LocalRoot or not LocalHead or not LocalHumanoid or LocalHumanoid.Health <= 0 then
+		return ResetRageWeapon()
+	end
+
+	local Environment = GetRageWeapon()
+	if not Environment or RageBot.IsAttacking then
+		return
+	end
+
+	table.clear(RageBotTargets)
+	RageBot.TargetCache, RageBot.TargetPart = nil, nil
+
+	local ClosestDistance = math.huge
+	local Origin = RageBot.WallCheck and GetFireOrigin()
+	for _,Cache in ipairs(CachedPlayersList) do
+		local Character, Part, Humanoid = Cache.Character, GetRagePart(Cache, Origin), Cache.Humanoid
+		if not Character or not Part or not Humanoid or Humanoid.Health <= 0 then
+			continue
+		end
+
+		if (RageBot.TeamCheck and not IsEnemy(Cache.Player)) or (RageBot.ForceFieldCheck and Character:FindFirstChildOfClass("ForceField")) then
+			continue
+		end
+
+		local Distance = (LocalRoot.Position - Part.Position).Magnitude
+		if Distance > RageBot.MaxDistance or (not RageBot.MultiTarget and Distance >= ClosestDistance) then
+			continue
+		end
+
+		if RageBot.AimPart ~= "Best" and RageBot.WallCheck and not CanHit(Part.Position, Character, Origin) then
+			continue
+		end
+
+		if RageBot.MultiTarget then
+			RageBotTargets[#RageBotTargets + 1] = Cache
+		elseif Distance < ClosestDistance then
+			ClosestDistance = Distance
+			RageBot.TargetCache, RageBot.TargetPart = Cache, Part
+		end
+	end
+
+	if RageBot.MultiTarget and #RageBotTargets > 0 then
+		local Cache = RageBotTargets[(RageBot.TargetIndex - 1) % #RageBotTargets + 1]
+		RageBot.TargetCache, RageBot.TargetPart = Cache, GetRagePart(Cache)
+	end
+	HandleHitConfiguration()
+
+	if RageBot.Weapon == "Gun" then
+		RageBot.Input.M1Holding = RageBot.TargetPart ~= nil and not RageBot.Input.InputBlocked
+		RageBot.State.SemiAutoSwitch = RageBot.Input.M1Holding
+		return
+	end
+
+	if not RageBot.TargetPart or tick() - RageBot.LastAttackTime < 0.165 then
+		return
+	end
+
+	RageBot.LastAttackTime = tick()
+	RageBot.IsAttacking = true
+	local Generation, Tool = RageBot.Generation, RageBot.Tool
+	local Targets = RageBot.MultiTarget and RageBotTargets or {RageBot.TargetCache}
+	RageBot.AttackThread = task.defer(function()
+		for _,Cache in ipairs(Targets) do
+			if not Running or not RageBot.Toggled or RageBot.Generation ~= Generation or Tool.Parent ~= LocalCharacter then
+				break
+			end
+
+			local Part, Humanoid = GetRagePart(Cache), Cache.Humanoid
+			if not Part or not Part.Parent or not Humanoid or Humanoid.Health <= 0 or (RageBot.AimPart ~= "Best" and RageBot.WallCheck and not CanHit(Part.Position, Cache.Character, GetFireOrigin())) then
+				continue
+			end
+
+			RageBot.TargetCache, RageBot.TargetPart = Cache, Part
+			RegisterPendingHit(Cache, Cache.Player, Humanoid.Health)
+			Environment.inputDown()
+			task.wait()
+			if not Running or not RageBot.Toggled or RageBot.Generation ~= Generation or Tool.Parent ~= LocalCharacter then
+				break
+			end
+
+			RageBot.AttackThread = nil
+			Environment.inputReleased()
+			if RageBot.MultiTarget then
+				task.wait()
+			end
+		end
+
+		if RageBot.Generation == Generation then
+			RageBot.IsAttacking = false
+			RageBot.AttackThread = nil
+		end
+	end)
+end
+
+
 local function StopAimbot()
+	if Toggles.AimbotMasterSwitch.Value then
+		return Toggles.AimbotMasterSwitch:SetValue(false)
+	end
 	ConnectionManager:Disconnect("Aimbot")
 	Aimbot.Enabled = false
 	Aimbot.Target = nil
@@ -1968,31 +2199,24 @@ local function GetClosestPlayer()
 		end
 
 		local Character = Cache.Character
-
-		if DeadCheck and IsDead(Character, Cache) then
+		if (DeadCheck and IsDead(Character, Cache)) or (ForceFieldCheck and Character:FindFirstChildOfClass("ForceField")) then
 			continue
 		end
 
-		if ForceFieldCheck and Character:FindFirstChildOfClass("ForceField") then
-			continue
-		end
-
-		local AimPart = Cache[AimbotAimPart]
+		local AimPart = GetAimPart(Cache, AimbotAimPart, Camera.CFrame.Position, MouseLocation, WallCheck)
 		if not AimPart then
 			continue
 		end
 
 		local AimPartPosition = AimPart.Position
-
 		local Screen, OnScreen = WorldToScreenPoint(AimPartPosition, false)
 		if OnScreen then
 			local Distance = (MouseLocation - Screen).Magnitude
 			if Distance < ClosestDistance then
-				if WallCheck and not CanHit(AimPartPosition, Character) then
+				if WallCheck and not CanHit(AimPartPosition, Character, Camera.CFrame.Position) then
 					Aimbot.Target = nil
 					continue
 				end
-
 				ClosestDistance = Distance
 				Aimbot.Target = Player
 			end
@@ -2003,8 +2227,7 @@ end
 local function TargetAimbot()
 	local Target = Aimbot.Target
 	if not Target or not Target.Parent then
-		StopAimbot()
-		return
+		return StopAimbot()
 	end
 
 	local Cache = CachedPlayers[Target]
@@ -2029,15 +2252,17 @@ local function TargetAimbot()
 		return
 	end
 
-	local AimPart = Cache[Aimbot.AimPart]
+	local AimPart = GetAimPart(Cache, Aimbot.AimPart, Camera.CFrame.Position, MouseLocation, Aimbot.WallCheck)
 	if not AimPart then
-		StopAimbot()
+		if StopOnCheck or Aimbot.AimPart ~= "Best" then
+			StopAimbot()
+		end
 		return
 	end
 
 	local AimPartPosition = AimPart.Position
 
-	if Aimbot.WallCheck and not CanHit(AimPartPosition, Character) then
+	if Aimbot.WallCheck and not CanHit(AimPartPosition, Character, Camera.CFrame.Position) then
 		if StopOnCheck then
 			StopAimbot()
 		end
@@ -2070,113 +2295,105 @@ local Click = mouse1press and mouse1release and function()
 	mouse1release()
 end
 
-task.spawn(function()
-	local FOVCircle = SilentAimbot.FOVCircle
-	local GetPartData = nil
-	if hookmetamethod and getnamecallmethod then
-		GetPartData = function()
-			local ClosestDistance = (FOVCircle.Enabled and FOVCircle.Radius) or math.huge
-			local ClosestPart
-
-			local ForceFieldCheck = SilentAimbot.ForceFieldCheck
-			local WallCheck = SilentAimbot.WallCheck
-			local TeamCheck = SilentAimbot.TeamCheck
-			local IsValidTeamCount = #Teams:GetTeams() > 0
-
-			for Index = 1, #CachedPlayersList do
-				local Cache = CachedPlayersList[Index]
-
-				local Character = Cache.Character
-				if not Character then
-					continue
-				end
-
-				if TeamCheck and IsValidTeamCount and Cache.Player.Team == LocalPlayer.Team then
-					continue
-				end
-
-				local Humanoid = Cache.Humanoid
-				if not Humanoid or Humanoid.Health <= 0 then
-					continue
-				end
-
-				if ForceFieldCheck and Character:FindFirstChildOfClass("ForceField") then
-					continue
-				end
-
-				local AimPart = SilentAimbot.AimPart
-				local AimPartPosition
-
-				if AimPart == "Random" then
-					AimPart = math.random(1, 2) == 1 and Cache.Root or Cache.Head
-
-					if not AimPart then
-						continue
-					end
-
-					AimPartPosition = AimPart.Position
-				else
-					AimPart = Cache[AimPart]
-
-					if not AimPart then
-						continue
-					end
-
-					AimPartPosition = AimPart.Position
-				end
-
-				if WallCheck and not CanHit(AimPartPosition, Character) then
-					continue
-				end
-
-				local Screen, OnScreen = WorldToScreenPoint(AimPartPosition)
-				if OnScreen then
-					local Distance = (MouseLocation - Screen).Magnitude
-					if Distance < ClosestDistance then
-						ClosestDistance = Distance
-						ClosestPart = AimPart
-					end
-				end
+do
+	local function GetSilentTarget()
+		local FOV = SilentAimbot.FOVCircle
+		local Origin = FOV.Position == "Center" and ScreenCenter or MouseLocation
+		local ClosestDistance = FOV.Enabled and FOV.Radius or math.huge
+		local ClosestPart
+		local FireOrigin = SilentAimbot.WallCheck and GetFireOrigin()
+		for _,Cache in ipairs(CachedPlayersList) do
+			local Character, Humanoid = Cache.Character, Cache.Humanoid
+			if not Character or not Humanoid or Humanoid.Health <= 0 then
+				continue
 			end
 
-			return ClosestPart
+			if SilentAimbot.TeamCheck and not IsEnemy(Cache.Player) then
+				continue
+			end
+
+			if SilentAimbot.ForceFieldCheck and Character:FindFirstChildOfClass("ForceField") then
+				continue
+			end
+
+			local Part = GetAimPart(Cache, SilentAimbot.AimPart, FireOrigin, Origin, SilentAimbot.WallCheck)
+			if not Part then
+				continue
+			end
+
+			local Screen, OnScreen = WorldToScreenPoint(Part.Position)
+			if OnScreen then
+				local Distance = (Origin - Screen).Magnitude
+				if Distance < ClosestDistance and (not SilentAimbot.WallCheck or CanHit(Part.Position, Character, FireOrigin)) then
+					ClosestDistance, ClosestPart = Distance, Part
+				end
+			end
 		end
+		return ClosestPart
+	end
 
-		local __namecall
-		__namecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-			if not Running or not Camera or self ~= workspace or getnamecallmethod() ~= "FindPartOnRayWithIgnoreList" then
-				return __namecall(self, ...)
-			end
+	ConnectionManager:Connect("SilentTarget", RunService.PreRender(function()
+		SilentAimbot.TargetPart = SilentAimbot.Enabled and GetSilentTarget()
+	end))
 
-			local TargetPart = RageBot.Toggled and RageBot.TargetPart
-			if TargetPart then
+	if hookmetamethod and getnamecallmethod then
+		local Original
+		Original = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+			local NamecallMethod = Running and getnamecallmethod()
+			if NamecallMethod and self == workspace and NamecallMethod == "FindPartOnRayWithIgnoreList" and RageBot.Toggled then
+				local Part = RageBot.TargetPart
 				local Arguments = {...}
-				if typeof(Arguments[1]) == "Ray" then
+				if Part and Part.Parent and typeof(Arguments[1]) == "Ray" then
 					local Origin = Arguments[1].Origin
-					Arguments[1] = Ray.new(Origin, (TargetPart.Position - Origin).Unit * 1000)
-					return __namecall(self, unpack(Arguments))
+					local Direction = Part.Position - Origin
+					if Direction.Magnitude > 0 then
+						Arguments[1] = Ray.new(Origin, Direction.Unit * 1000)
+						return Original(self, unpack(Arguments))
+					end
 				end
-				return __namecall(self, ...)
+				return Original(self, ...)
 			end
 
-			if not SilentAimbot.Enabled then
-				return __namecall(self, ...)
+			if not Running or self ~= Camera or NamecallMethod ~= "ScreenPointToRay" then
+				return Original(self, ...)
 			end
 
-			local Arguments = {...}
-			if typeof(Arguments[1]) == "Ray" then
-				local _,PartData = coroutine.resume(coroutine.create(GetPartData))
-				if PartData then
-					local Origin = Arguments[1].Origin
-					Arguments[1] = Ray.new(Origin, (PartData.Position - Origin).Unit * 1000)
-					return __namecall(self, unpack(Arguments))
+			local OriginalRay = Original(self, ...)
+			local Tool = LocalCharacter and LocalCharacter:FindFirstChildOfClass("Tool")
+			if not Tool or not (Tool:FindFirstChild("KnifeServer") or Tool:FindFirstChild("RevolverServer")) then
+				return OriginalRay
+			end
+
+			local Part = SilentAimbot.Enabled and SilentAimbot.TargetPart
+			if RageBot.Toggled and Tool == RageBot.Tool and RageBot.TargetPart then
+				local Cache = RageBot.TargetCache
+				if RageBot.Weapon == "Gun" and RageBot.MultiTarget and #RageBotTargets > 0 then
+					Cache = RageBotTargets[(RageBot.TargetIndex - 1) % #RageBotTargets + 1]
+					RageBot.TargetIndex += 1
+				end
+
+				Part = Cache and GetRagePart(Cache)
+				if Part and Cache.Humanoid and Cache.Humanoid.Health > 0 then
+					RageBot.TargetCache, RageBot.TargetPart = Cache, Part
+					if RageBot.Weapon == "Gun" then
+						RegisterPendingHit(Cache, Cache.Player, Cache.Humanoid.Health)
+					end
+				else
+					Part = nil
 				end
 			end
 
-			return __namecall(self, ...)
+			if Part and Part.Parent then
+				local Direction = Part.Position - OriginalRay.Origin
+				if Direction.Magnitude > 0 then
+					return Ray.new(OriginalRay.Origin, Direction.Unit * OriginalRay.Direction.Magnitude)
+				end
+			end
+
+			return OriginalRay
 		end))
 	end
-end)
+end
 
 ConnectionManager:Connect(GenerateGUID(false), workspace.ChildAdded:Connect(function(Child)
 	if Child.ClassName == "Sound" and Child.SoundId == "rbxassetid://550209561" then
@@ -2186,12 +2403,10 @@ end))
 
 ThreadManager:Start("LocalPlayerCache", function()
     local CurrentCharacter = LocalPlayer.Character
-
     if not CurrentCharacter or not CurrentCharacter.Parent then
-        LocalCharacter = nil
+        LocalCharacter, LocalHumanoid, LocalHead, LocalRoot = nil, nil, nil, nil
         return
     end
-
     LocalCharacter = CurrentCharacter
 
     if not LocalHumanoid or LocalHumanoid.Parent ~= LocalCharacter then
@@ -2199,7 +2414,7 @@ ThreadManager:Start("LocalPlayerCache", function()
     end
 
     if not LocalHead or LocalHead.Parent ~= LocalCharacter then
-        LocalHead = LocalCharacter.PrimaryPart
+        LocalHead = LocalCharacter:FindFirstChild("Head")
     end
 
     if not LocalRoot or LocalRoot.Parent ~= LocalCharacter then
@@ -2211,18 +2426,16 @@ ThreadManager:Start("LocalPlayerCache", function()
 end, 0.15)
 
 ConnectionManager:Connect("LocalHighlight", RunService.Heartbeat(function()
-	if not LocalCharacter then
-		return
-	end
-
-	local Highlight = CoreGui:FindFirstChild("ns__LocalHighlight") or Create("Highlight", CoreGui, {Name = "ns__LocalHighlight"})
-	if LocalHighlight.Enabled then
-		Highlight.FillColor = LocalHighlight.Color
-		Highlight.OutlineColor = LocalHighlight.Color
-		Highlight.FillTransparency = LocalHighlight.Transparency
-		Highlight.OutlineTransparency = LocalHighlight.Transparency
-		if Highlight.Adornee ~= LocalCharacter then
-			Highlight.Adornee = LocalCharacter
+	if LocalCharacter then
+		local Highlight = CoreGui:FindFirstChild("ns__LocalHighlight") or Create("Highlight", CoreGui, {Name = "ns__LocalHighlight"})
+		if LocalHighlight.Enabled then
+			Highlight.FillColor = LocalHighlight.Color
+			Highlight.OutlineColor = LocalHighlight.Color
+			Highlight.FillTransparency = LocalHighlight.Transparency
+			Highlight.OutlineTransparency = LocalHighlight.Transparency
+			if Highlight.Adornee ~= LocalCharacter then
+				Highlight.Adornee = LocalCharacter
+			end
 		end
 	end
 end))
@@ -2258,30 +2471,16 @@ AimbotTab:AddToggle("AimbotMasterSwitch", {
 	Default = Aimbot.Toggled,
 	Callback = function(Value)
 		Aimbot.Toggled = Value
+		Aimbot.Enabled = Value
 		if not Value then
 			StopAimbot()
 			Toggles.AimbotFOVCircle:SetValue(false)
-		end
-	end
-}):AddKeyPicker("AimbotKey", {
-	Mode = "Toggle",
-	Text = "Aimbot",
-	Callback = function()
-		if not Aimbot.Toggled then
-			return
-		end
-
-		Aimbot.Enabled = not Aimbot.Enabled
-
-		if not Aimbot.Enabled then
-			StopAimbot()
 			return
 		end
 
 		if Aimbot.StickyAim then
 			GetClosestPlayer()
 		end
-
 		ConnectionManager:Connect("Aimbot", RunService.PreRender(function(DeltaTime)
 			if not Aimbot.StickyAim then
 				GetClosestPlayer()
@@ -2289,6 +2488,10 @@ AimbotTab:AddToggle("AimbotMasterSwitch", {
 			TargetAimbot(DeltaTime)
 		end))
 	end
+}):AddKeyPicker("AimbotKey", {
+	Mode = "Toggle",
+	Text = "Aimbot",
+	SyncToggleState = true,
 })
 
 local AimbotDependencyBox = AimbotTab:AddDependencyBox()
@@ -2296,7 +2499,7 @@ AimbotDependencyBox:SetupDependencies({{Toggles.AimbotMasterSwitch, true}})
 
 AimbotDependencyBox:AddDropdown("AimbotAimPart", {
 	Text = "Aim Part",
-	Values = {"Head", "Root"},
+	Values = {"Head", "Root", "Best"},
 	Default = 2,
 	Callback = function(Value)
 		Aimbot.AimPart = Value
@@ -2431,26 +2634,19 @@ if hookmetamethod and getnamecallmethod then
 		Default = false,
 		Callback = function(Value)
 			SilentAimbot.Toggled = Value
+			SilentAimbot.Enabled = Value
+			SilentAimbotLabel:SetText(Value and "Silent Aimbot: Enabled" or "Silent Aimbot: Disabled")
 			if not Value then
-				SilentAimbotLabel:SetText("Silent Aimbot: Disabled")
-				SilentAimbot.Enabled = false
-				Toggles.SilentAimbotFOVCircle:SetValue(false)
+				SilentAimbot.TargetPart = nil
+				if Toggles.SilentAimbotFOVCircle then
+					Toggles.SilentAimbotFOVCircle:SetValue(false)
+				end
 			end
 		end
 	}):AddKeyPicker("SilentAimbotKey", {
 		Mode = "Toggle",
 		Text = "Silent Aimbot",
-		Callback = function()
-			if not SilentAimbot.Toggled then
-				return
-			end
-			SilentAimbot.Enabled = not SilentAimbot.Enabled
-			if SilentAimbot.Enabled then
-				SilentAimbotLabel:SetText("Silent Aimbot: Enabled")
-			else
-				SilentAimbotLabel:SetText("Silent Aimbot: Disabled")
-			end
-		end
+		SyncToggleState = true,
 	})
 
 	local SilentAimbotDependencyBox = SilentAimbotTab:AddDependencyBox()
@@ -2458,7 +2654,7 @@ if hookmetamethod and getnamecallmethod then
 
 	SilentAimbotDependencyBox:AddDropdown("SilentAimbotAimPart", {
 		Text = "Aim Part",
-		Values = {"Head", "Root", "Random"},
+		Values = {"Head", "Root", "Closest", "Best"},
 		Default = 2,
 		Callback = function(Value)
 			SilentAimbot.AimPart = Value
@@ -2467,7 +2663,7 @@ if hookmetamethod and getnamecallmethod then
 
 	SilentAimbotDependencyBox:AddToggle("SilentAimbotForceFieldCheck", {
 		Text = "ForceField Check",
-		Default = false,
+		Default = SilentAimbot.ForceFieldCheck,
 		Callback = function(Value)
 			SilentAimbot.ForceFieldCheck = Value
 		end
@@ -2475,7 +2671,7 @@ if hookmetamethod and getnamecallmethod then
 
 	SilentAimbotDependencyBox:AddToggle("SilentAimbotWallCheck", {
 		Text = "Wall Check",
-		Default = false,
+		Default = SilentAimbot.WallCheck,
 		Callback = function(Value)
 			SilentAimbot.WallCheck = Value
 		end
@@ -2483,7 +2679,7 @@ if hookmetamethod and getnamecallmethod then
 
 	SilentAimbotDependencyBox:AddToggle("SilentAimbotTeamCheck", {
 		Text = "Team Check",
-		Default = false,
+		Default = SilentAimbot.TeamCheck,
 		Callback = function(Value)
 			SilentAimbot.TeamCheck = Value
 		end
@@ -2563,325 +2759,30 @@ else
 	end
 end
 
-if getsenv and GetGunState then
-	RageBotTab:AddLabel("Spamming Weapon with WallCheck OFF may cause rate limiting.", true)
+if getsenv and (getupvalues or getupvalue) and hookmetamethod and getnamecallmethod then
 	RageBotTab:AddToggle("RageBot", {
 		Text = "Enable RageBot",
 		Default = false,
 		Callback = function(Value)
 			RageBot.Toggled = Value
 			if Value then
-				for _,Toggle in next, RageBot.Weapon == "Knife" and {Toggles.ForceThrow, Toggles.RapidThrow} or {--[[Toggles.InfiniteAmmo]} do
-					Toggle:SetValue(false)
-					Toggle:SetDisabled(true)
-				end
-			else
-				for _,Toggle in next, {--[[Toggles.InfiniteAmmo, ]]Toggles.ForceThrow, Toggles.RapidThrow} do
-					Toggle:SetDisabled(false)
-				end
+				Toggles.RapidThrow:SetValue(false)
 			end
+
+			Toggles.RapidThrow:SetDisabled(Value)
+			ResetRageWeapon()
 
 			if not Value then
 				ConnectionManager:Disconnect("RageBot")
-				DisconnectHealthListeners()
-				if LocalHumanoid then
-					LocalHumanoid:UnequipTools()
-				end
-				return
+				table.clear(RageBotTargets)
+				return DisconnectHealthConnections()
 			end
-
-			ConnectionManager:Connect("RageBot", RunService.Heartbeat(function()
-				if not RageBot.Toggled or not LocalRoot or not LocalHead then
-					return
-				end
-
-				if not RageBot.IsAttacking then
-					table.clear(RageBotTargets)
-					local ClosestDistance = math.huge
-
-					RageBot.TargetPart = nil
-					RageBot.TargetCache = nil
-
-					for Index = 1, #CachedPlayersList do
-						local Cache = CachedPlayersList[Index]
-						local Character = Cache.Character
-						if not Character then
-							continue
-						end
-
-						local AimPart = Cache[RageBot.AimPart]
-						if not AimPart then
-							continue
-						end
-
-						if RageBot.TeamCheck and LocalPlayer.Team == Cache.Player.Team then
-							continue
-						end
-
-						if RageBot.ForceFieldCheck and Character:FindFirstChildOfClass("ForceField") then
-							continue
-						end
-
-						local Humanoid = Cache.Humanoid
-						if not Humanoid or Humanoid.Health <= 0 then
-							continue
-						end
-
-						local AimPartPosition = AimPart.Position
-						local Distance = (LocalRoot.Position - AimPartPosition).Magnitude
-
-						if Distance > RageBot.MaxDistance then
-							continue
-						end
-
-						if RageBot.WallCheck and not CanHit(AimPartPosition, Character) then
-							continue
-						end
-
-						if RageBot.MultiTarget then
-							RageBotTargets[#RageBotTargets + 1] = Cache
-						else
-							if Distance < ClosestDistance then
-								ClosestDistance = Distance
-								RageBot.TargetCache = Cache
-								RageBot.TargetPart = AimPart
-							end
-						end
-					end
-				end
-
-				HandleHitConfiguration()
-
-				if RageBot.IsAttacking then
-					return
-				end
-
-				local Tool = LocalCharacter:FindFirstChildOfClass("Tool")
-				if Tool then
-					--if RageBot.Weapon == "Knife" then
-					if not (RageBot.MultiTarget and #RageBotTargets > 0 or RageBot.TargetPart) then
-						return
-					end
-
-					local KnifeServer = Tool:FindFirstChild("KnifeServer")
-					if not KnifeServer then
-						return
-					end
-
-					if tick() - RageBot.LastAttackTime >= 0.165 then
-						RageBot.LastAttackTime = tick()
-
-						task.spawn(function()
-							RageBot.IsAttacking = true
-							HandleHitConfiguration()
-							local KnifeClient = KnifeServer:FindFirstChild("KnifeClient")
-
-							if KnifeClient then
-								local ScriptEnvironment = getsenv(KnifeClient)
-								if ScriptEnvironment then
-									local Settings = ScriptEnvironment.ClientKnifeSettings
-									if Settings then
-										Settings.CanThrow = true
-										Settings.EquipTime = 0
-										Settings.SlashEquipDelay = 0
-										Settings.GrabTime = 0
-										Settings.ChargeTime = 1
-										Settings.EffectiveChargeTime = 1
-										Settings.StabTime = -10
-										Settings.EffectiveStabTime = -10
-										Settings.MinimumChargeTime = -999
-										Settings.SlashTime = 0
-										Settings.SlashCoolDownFactor = 0
-
-										if RageBot.MultiTarget then
-											for Index = 1, #RageBotTargets do
-												local Cache = RageBotTargets[Index]
-												local Character = Cache.Character
-
-												if Character then
-													local AimPart = Cache[RageBot.AimPart]
-													if AimPart then
-														local Health = Cache.Humanoid
-														Health = Health and Health.Health
-														if Health and Health > 0 then
-															if (RageBot.WallCheck and CanHit(AimPart.Position, Character)) or true then
-																RageBot.TargetCache = Cache
-																RageBot.TargetPart = AimPart
-
-																RegisterPendingHit(Cache, Cache.Player, Health)
-																ScriptEnvironment.inputDown()
-																task.wait()
-																ScriptEnvironment.inputReleased()
-
-																RunService.HeartbeatWait()
-															end
-														end
-													end
-												end
-											end
-										else
-											local Cache = RageBot.TargetCache
-											if Cache then
-												local Character = Cache.Character
-												if Character then
-													local Health = Cache.Humanoid
-													Health = Health and Health.Health
-													if Health and Health > 0 and ((RageBot.WallCheck and CanHit(
-														RageBot.TargetPart.Position, Character
-													)) or true) then
-														RegisterPendingHit(Cache, Cache.Player, Health)
-														ScriptEnvironment.inputDown()
-														task.wait()
-														ScriptEnvironment.inputReleased()
-													end
-												end
-											end
-										end
-									end
-								end
-							end
-
-							RageBot.IsAttacking = false
-						end)
-					end
-					--[[else
-						if not (RageBot.MultiTarget and #RageBotTargets > 0 or RageBot.TargetPart) then
-							return
-						end
-
-						local RevolverServer = Tool:FindFirstChild("RevolverServer")
-						if not RevolverServer then
-							return
-						end
-
-						local MultiTarget = RageBot.MultiTarget
-						if tick() - RageBot.LastAttackTime >= (MultiTarget and 0.455 or 0.395) then
-							RageBot.LastAttackTime = tick()
-
-							task.spawn(function()
-								RageBot.IsAttacking = true
-								HandleHitConfiguration()
-								local RevolverClient = RevolverServer:FindFirstChild("RevolverClient")
-								if RevolverClient then
-									local ScriptEnvironment = getsenv(RevolverClient)
-									if ScriptEnvironment then
-										local Settings = ScriptEnvironment.ClientWeaponSettings
-										if Settings then
-											Settings.FireDelay = 0
-											Settings.EquipTime = 0
-											Settings.ReloadTime = 0
-											Settings.doFireKickback = false
-
-											local InfiniteAmmoDisabled = ThreadManager:Exists("InfiniteAmmo")
-											local LoadCapacity = InfiniteAmmoDisabled and Settings.LoadCapacity
-											local GunState = InfiniteAmmoDisabled and GetGunState(ScriptEnvironment.ON_TOOL_EQUIP)
-
-											if MultiTarget then
-												for Index = 1, #RageBotTargets do
-													local Cache = RageBotTargets[Index]
-													local Character = Cache.Character
-
-													if Character then
-														local AimPart = Cache[RageBot.AimPart]
-														if AimPart then
-															local Health = Cache.Humanoid
-															Health = Health and Health.Health
-															if Health and Health > 0 and CanHit(AimPart.Position, Character) then
-																RageBot.TargetCache = Cache
-																RageBot.TargetPart = AimPart
-
-																RegisterPendingHit(Cache, Cache.Player, Health)
-																ScriptEnvironment.FireWeapon(RageBotArguments)
-
-																if GunState then
-																	local CurrentAmmo = rawget(GunState, "LoadedAmmo")
-																	if CurrentAmmo <= 0 then
-																		ScriptEnvironment.ReloadUpdate(1)
-																		rawset(GunState, "LoadedAmmo", LoadCapacity - 1)
-																		CurrentAmmo = LoadCapacity
-																	end
-																end
-
-																RunService.HeartbeatWait()
-															end
-														end
-													end
-												end
-											else
-												local Cache = RageBot.TargetCache
-												if Cache then
-													local Character = Cache.Character
-													if Character then
-														local Health = Cache.Humanoid
-														Health = Health and Health.Health
-														if Health and Health > 0 and CanHit(
-															RageBot.TargetPart.Position, Character
-														) then
-															RegisterPendingHit(Cache, Cache.Player, Health)
-															ScriptEnvironment.FireWeapon(RageBotArguments)
-
-															if GunState then
-																local CurrentAmmo = rawget(GunState, "LoadedAmmo")
-																rawset(GunState, "LoadedAmmo", CurrentAmmo - 1)
-																if CurrentAmmo <= 0 then
-																	ScriptEnvironment.ReloadUpdate(1)
-																	rawset(GunState, "LoadedAmmo", LoadCapacity)
-																	CurrentAmmo = LoadCapacity
-																end
-															end
-														end
-													end
-												end
-											end
-										end
-									end
-								end
-
-								RageBot.IsAttacking = false
-							end)
-						end
-					end]]
-				end
-			end))
+			ConnectionManager:Connect("RageBot", RunService.Heartbeat(UpdateRageBot))
 		end
 	})
 
 	local RageBotDependencyBox = RageBotTab:AddDependencyBox()
 	RageBotDependencyBox:SetupDependencies({{Toggles.RageBot, true}})
-
-	--[[RageBotDependencyBox:AddDropdown("RageBotWeapon", {
-		Text = "RageBot Weapon",
-		Values = {"Knife", "Revolver [BETA]"},
-		Default = 1,
-		Callback = function(Value)
-			if Value == "Knife" then
-				for Index, Toggle in next, {Toggles.ForceThrow, Toggles.RapidThrow} do
-					Toggle:SetValue(false)
-					Toggle:SetDisabled(true)
-				end
-				Toggles.InfiniteAmmo:SetDisabled(false)
-			else
-				Toggles.InfiniteAmmo:SetValue(false)
-				Toggles.InfiniteAmmo:SetDisabled(true)
-				Toggles.ForceThrow:SetDisabled(false)
-				Toggles.RapidThrow:SetDisabled(false)
-			end
-
-			if Toggles.RageBotMultiTarget then
-				if Value ~= "Knife" then
-					Toggles.RageBotMultiTarget:SetValue(false)
-					Toggles.RageBotMultiTarget:SetDisabled(true)
-				else
-					Toggles.RageBotMultiTarget:SetDisabled(false)
-				end
-			end
-
-			RageBot.Weapon = Value:gsub(" %[BETA%]", "")
-			RageBot.TargetPart = nil
-			RageBot.LastAttackTime = 0
-			RageBot.IsAttacking = false
-		end
-	})]]
 
 	RageBotDependencyBox:AddToggle("RageBotMultiTarget", {
 		Text = "Multi-Target Mode",
@@ -2893,7 +2794,7 @@ if getsenv and GetGunState then
 
 	RageBotDependencyBox:AddDropdown("RageBotAimPart", {
 		Text = "Aim Part",
-		Values = {"Head", "Root"},
+		Values = {"Head", "Root", "Best"},
 		Default = 1,
 		Callback = function(Value)
 			RageBot.AimPart = Value
@@ -2932,7 +2833,7 @@ if getsenv and GetGunState then
 		end
 	})
 else
-	RageBotTab:AddLabel("RageBot not supported. Missing required 'getsenv' function", true)
+	RageBotTab:AddLabel("RageBot requires getsenv, upvalue access, hookmetamethod and getnamecallmethod.", true)
 end
 
 HitConfigurationTab:AddToggle("AimbotHitMasterSwitch", {
@@ -2941,7 +2842,7 @@ HitConfigurationTab:AddToggle("AimbotHitMasterSwitch", {
 	Callback = function(Value)
 		HitConfiguration.Toggled = Value
 		if not Value then
-			DisconnectHealthListeners()
+			DisconnectHealthConnections()
 		end
 	end
 })
@@ -3087,94 +2988,85 @@ if Click then
 		Text = "Toggle TriggerBot",
 		Default = TriggerBot.Toggled,
 		Callback = function(Value)
-			TriggerBotLabel:SetText("TriggerBot: Disabled")
 			TriggerBot.Toggled = Value
-			if not Value and TriggerBot.Enabled then
+			TriggerBot.Enabled = Value
+			TriggerBotLabel:SetText(Value and "TriggerBot: Enabled" or "TriggerBot: Disabled")
+			if not Value then
 				ConnectionManager:Disconnect("TriggerBot")
+				return
 			end
+			ConnectionManager:Connect("TriggerBot", RunService.PreRender(function()
+				if not Camera or not LocalCharacter or not LocalHumanoid or not LocalRoot then
+					return
+				end
+
+				local Target = Mouse.Target
+				if not Target then
+					return
+				end
+
+				local ModelInstance = Target:FindFirstAncestorOfClass("Model")
+				if not ModelInstance then
+					return
+				end
+
+				local Player = Players:GetPlayerFromCharacter(ModelInstance)
+				if not Player or Player == LocalPlayer then
+					return
+				end
+
+				local Cache = CachedPlayers[Player]
+				if not Cache then
+					return
+				end
+
+				if TriggerBot.TeamCheck and not IsEnemy(Player) then
+					return
+				end
+
+				if TriggerBot.DeadCheck then
+					if not Cache.Character then
+						return
+					end
+					local Humanoid = Cache.Humanoid
+					if not Humanoid or Humanoid.Health <= 0 then
+						return
+					end
+				end
+
+				if TriggerBot.ForceFieldCheck and ModelInstance:FindFirstChildOfClass("ForceField") then
+					return
+				end
+
+				local RootPart = Cache.Root or ModelInstance.PrimaryPart
+				if RootPart and (LocalRoot.Position - RootPart.Position).Magnitude > TriggerBot.MaxDistance then
+					return
+				end
+
+				if TriggerBot.WallCheck and not CanHit(Target.Position, ModelInstance, GetFireOrigin()) then
+					return
+				end
+
+				if TriggerBot.RevolverOnly then
+					local Tool = LocalCharacter:FindFirstChildOfClass("Tool")
+					if not Tool or Tool.Name ~= "Revolver" then
+						return
+					end
+				end
+
+				if UI.IsRobloxFocused then
+					local SettingsShield = GetSettingsShield()
+					if not SettingsShield or not SettingsShield.Visible then
+						Click()
+						task.wait(TriggerBot.TriggerDelay)
+					end
+				end
+			end))
 		end
 	}):AddKeyPicker("TriggerBotKey", {
 		Mode = "Toggle",
 		Text = "TriggerBot",
-		Callback = function()
-			if not TriggerBot.Toggled then
-				return
-			end
-			TriggerBot.Enabled = not TriggerBot.Enabled
-			if TriggerBot.Enabled then
-				ConnectionManager:Connect("TriggerBot", RunService.PreRender(function()
-					if not Camera or not LocalCharacter or not LocalHumanoid or not LocalRoot then
-						return
-					end
-
-					local Target = Mouse.Target
-					if not Target then
-						return
-					end
-
-					local ModelInstance = Target:FindFirstAncestorOfClass("Model")
-					if not ModelInstance then
-						return
-					end
-
-					local Player = Players:GetPlayerFromCharacter(ModelInstance)
-					if not Player or Player == LocalPlayer then
-						return
-					end
-
-					local Cache = CachedPlayers[Player]
-					if not Cache then
-						return
-					end
-
-					if TriggerBot.TeamCheck and not IsEnemy(Player) then
-						return
-					end
-
-					if TriggerBot.DeadCheck then
-						if not Cache.Character then
-							return
-						end
-						local Humanoid = Cache.Humanoid
-						if not Humanoid or Humanoid.Health <= 0 then
-							return
-						end
-					end
-
-					if TriggerBot.ForceFieldCheck and ModelInstance:FindFirstChildOfClass("ForceField") then
-						return
-					end
-
-					local RootPart = Cache.Root or ModelInstance.PrimaryPart
-					if RootPart and (LocalRoot.Position - RootPart.Position).Magnitude > TriggerBot.MaxDistance then
-						return
-					end
-
-					if TriggerBot.WallCheck and not CanHit(Target.Position, ModelInstance) then
-						return
-					end
-
-					if TriggerBot.RevolverOnly then
-						local Tool = LocalCharacter:FindFirstChildOfClass("Tool")
-						if not Tool or Tool.Name ~= "Revolver" then
-							return
-						end
-					end
-
-					if UI.IsRobloxFocused then
-						local SettingsShield = GetSettingsShield()
-						if not SettingsShield or not SettingsShield.Visible then
-							Click()
-							task.wait(TriggerBot.TriggerDelay)
-						end
-					end
-				end))
-				TriggerBotLabel:SetText("TriggerBot: Enabled")
-			else
-				ConnectionManager:Disconnect("TriggerBot")
-				TriggerBotLabel:SetText("TriggerBot: Disabled")
-			end
-		end
+		SyncToggleState = true,
 	})
 
 	local TriggerBotDependencyBox = TriggerBotMain:AddDependencyBox()
@@ -3338,20 +3230,6 @@ AntiAimTab:AddToggle("AntiAimToggle", {
 	Default = AntiAim.Toggled,
 	Callback = function(Value)
 		AntiAim.Toggled = Value
-		if not Value and AntiAim.Enabled then
-			AntiAim.Enabled = false
-			ConnectionManager:Disconnect("AntiAim")
-			AntiAimStatusLabel:SetText("Status: Disabled")
-		end
-	end
-}):AddKeyPicker("VelocityKey", {
-	Mode = "Toggle",
-	Text = "Enable AntiAim",
-	Callback = function(Value)
-		if not AntiAim.Toggled then
-			return
-		end
-
 		AntiAim.Enabled = Value
 
 		if not Value then
@@ -3366,7 +3244,6 @@ AntiAimTab:AddToggle("AntiAimToggle", {
 			end
 
 			local AntiAimMode = AntiAim.Mode
-
 			if AntiAimMode == "None" then
 				return
 			end
@@ -3415,6 +3292,10 @@ AntiAimTab:AddToggle("AntiAimToggle", {
 
 		AntiAimStatusLabel:SetText("Status: Enabled")
 	end
+}):AddKeyPicker("VelocityKey", {
+	Mode = "Toggle",
+	Text = "Enable AntiAim",
+	SyncToggleState = true,
 })
 AntiAimTab:AddDropdown("CFrameMode", {
 	Text = "CFrame Mode",
@@ -4077,176 +3958,56 @@ WeaponsViewTab:AddToggle("NoclipCamera", {
 	end
 })
 
-if getsenv and GetGunState then
-	--[[WeaponsTab:AddToggle("InfiniteAmmo", {
-		Text = "Infinite Ammo",
-		Default = false,
-		Callback = function(Value)
-			if not Value then
-				ConnectionManager:Disconnect("InfiniteAmmo")
-				return
+if getsenv then
+	local RapidSettings, OriginalSettings
+	local function RestoreRapidThrow()
+		if RapidSettings then
+			for Property in next, KnifeOverrides do
+				RapidSettings[Property] = OriginalSettings[Property]
 			end
-
-			ConnectionManager:Connect("InfiniteAmmo", RunService.Heartbeat(function()
-				local Tool = LocalCharacter and LocalCharacter:FindFirstChildOfClass("Tool")
-				if not Tool then
-					return
-				end
-
-				local RevolverServer = Tool:FindFirstChild("RevolverServer")
-				if not RevolverServer then
-					return
-				end
-
-				local RevolverClient = RevolverServer:FindFirstChild("RevolverClient")
-				if not RevolverClient then
-					return
-				end
-
-				local ScriptEnvironment = getsenv(RevolverClient)
-				if not ScriptEnvironment then
-					return
-				end
-
-				local GunState = GetGunState(ScriptEnvironment.ON_TOOL_EQUIP)
-				if GunState then
-					local Settings = ScriptEnvironment.ClientWeaponSettings
-					if not Settings then
-						return
-					end
-
-					local LoadCapacity = Settings.LoadCapacity or 3
-					local CurrentAmmo = rawget(GunState, "LoadedAmmo")
-					if CurrentAmmo <= 1 then
-						rawset(GunState, "LoadedAmmo", LoadCapacity - 1)
-						ScriptEnvironment.ReloadUpdate(1)
-						CurrentAmmo = LoadCapacity
-					end
-				end
-			end, 0.5))
+			RapidSettings, OriginalSettings = nil, nil
 		end
-	})
-
-	WeaponsTab:AddToggle("ForceThrow", {
-		Text = "Force Throw",
-		Default = false,
-		Callback = function(Value)
-			if not Value then
-				ThreadManager:Stop("ForceThrow")
-				return
-			end
-
-			ThreadManager:Start("ForceThrow", function()
-				local Tool = LocalCharacter and LocalCharacter:FindFirstChildOfClass("Tool")
-				if not Tool then
-					return
-				end
-
-				local KnifeServer = Tool:FindFirstChild("KnifeServer")
-				if not KnifeServer then
-					return
-				end
-
-				local KnifeClient = KnifeServer:FindFirstChild("KnifeClient")
-				if not KnifeClient then
-					return
-				end
-
-				local ScriptEnvironment = getsenv(KnifeClient)
-				if not ScriptEnvironment then
-					return
-				end
-
-				local Settings = ScriptEnvironment.ClientKnifeSetting
-				if Settings then
-					Settings.CanThrow = true
-				end
-			end, 0.5)
-		end
-	})]]
+	end
 
 	WeaponsTab:AddToggle("RapidThrow", {
 		Text = "Rapid Throw (Disables stabbing)",
 		Default = false,
 		Callback = function(Value)
-			local OldSettings = nil
-
+			ThreadManager:Stop("RapidThrow")
+			RestoreRapidThrow()
 			if not Value then
-				ThreadManager:Stop("RapidThrow")
-				if OldSettings and LocalCharacter then
-					local Tool = LocalCharacter:FindFirstChildOfClass("Tool")
-					if not Tool then
-						return
-					end
-
-					local KnifeClient = Tool:FindFirstChild("KnifeServer") and Tool.KnifeServer:FindFirstChild("KnifeClient")
-					if not KnifeClient then
-						return
-					end
-
-					local ScriptEnvironment = getsenv(KnifeClient)
-					if not ScriptEnvironment then
-						return
-					end
-
-					if ScriptEnvironment.ClientKnifeSettings then
-						ScriptEnvironment.ClientKnifeSettings = OldSettings
-					end
-				end
 				return
 			end
 
 			ThreadManager:Start("RapidThrow", function()
 				local Tool = LocalCharacter and LocalCharacter:FindFirstChildOfClass("Tool")
-				if not Tool then
+				local Server = Tool and Tool:FindFirstChild("KnifeServer")
+				local Client = Server and Server:FindFirstChild("KnifeClient")
+				local Environment = Client and getsenv(Client)
+				local Settings = Environment and Environment.ClientKnifeSettings
+				if Settings == RapidSettings then
 					return
 				end
 
-				local KnifeServer = Tool:FindFirstChild("KnifeServer")
-				if not KnifeServer then
-					return
-				end
-
-				local KnifeClient = KnifeServer:FindFirstChild("KnifeClient")
-				if not KnifeClient then
-					return
-				end
-
-				local ScriptEnvironment = getsenv(KnifeClient)
-				if not ScriptEnvironment then
-					return
-				end
-
-				local Settings = ScriptEnvironment.ClientKnifeSettings
+				RestoreRapidThrow()
 				if not Settings then
 					return
 				end
 
-				if not Settings.__nsRapidThrow then
-					OldSettings = Settings
-					Settings.__nsRapidThrow = true
+				RapidSettings, OriginalSettings = Settings, table.clone(Settings)
+				for Property, Setting in next, KnifeOverrides do
+					Settings[Property] = Setting
 				end
-				Settings.CanThrow = true
-				Settings.EquipTime = 0
-				Settings.SlashEquipDelay = 0
-				Settings.GrabTime = 0
-				Settings.ChargeTime = 1
-				Settings.EffectiveChargeTime = 1
-				Settings.StabTime = -10
-				Settings.EffectiveStabTime = -10
-				Settings.MinimumChargeTime = -999
-				Settings.SlashTime = 0
-				Settings.SlashCoolDownFactor = 0
 			end, 0.5)
 		end
 	})
 else
-	WeaponsTab:AddLabel("Force Throw & Rapid Throw is not supported, missing function 'getsenv'", true)
+	WeaponsTab:AddLabel("Rapid Throw requires getsenv.", true)
 end
 
-if getgc then
+if getgc or get_gc then
 	local Found = false
-	for _,Table in getgc(true) do
+	for _,Table in (getgc or get_gc)(true) do
 		if type(Table) == "table" then
 			local CameraRecoilFunction = rawget(Table, "CameraRecoil")
 			if CameraRecoilFunction then
@@ -4304,13 +4065,6 @@ SettingsTab:AddLabel("Toggle menu keybind"):AddKeyPicker("MenuKeybind", {
     Text = "Menu keybind"
 })
 UI.ToggleKeybind = Options.MenuKeybind
---[[SettingsTab:AddToggle("ns__KeybindsMenu", {
-	Text = "Keybinds Menu",
-	Default = true,
-	Callback = function(Value)
-		UI.ShowToggleFrameInKeybinds = Value
-	end
-})]]
 
 SettingsTab:AddToggle("ns__PlayerJoinLogs", {
 	Text = "Player Join Logs",
@@ -4328,6 +4082,11 @@ SettingsTab:AddToggle("ns__PlayerLeaveLogs", {
 })
 
 local function Unload()
+	for _,Flag in {"RageBot", "RapidThrow"} do
+		if Toggles[Flag] then
+			Toggles[Flag]:SetValue(false)
+		end
+	end
 	UI.Unload()
 	Running = false
 
@@ -4456,7 +4215,7 @@ ThreadManager:Start("DiscordNotifier", function()
 		UI:Notify({
 			Title = "[[ KAT.lol ]]",
 			Description = "Friendly reminder to join the Discord Server for updates! [discord.gg/DsGCKtxxEN]\nYou can disable this notification in Settings.",
-			Time = 25
+			Time = 12.5
 		})
 	end
 end, 60)
