@@ -128,14 +128,6 @@ end)()
 local RunService = (function()
 	local RunService, Service = {}, ServiceManager.RunService
 
-	function RunService:BindToRenderStep(Name, Priority, Function)
-		return Service:BindToRenderStep(Name, Priority, Function)
-	end
-
-	function RunService:UnbindFromRenderStep(Name)
-		return Service:UnbindFromRenderStep(Name)
-	end
-
 	for _,EventName in {"Stepped", "RenderStepped", "PreRender", "Heartbeat"} do
 		local Event = Service[EventName]
 		RunService[EventName] = function(Function)
@@ -208,7 +200,7 @@ local Utils = (function()
             Tabs[Name] = WindowTab[Method](WindowTab, Title)
         end
 
-        AddTab("AimbotTab", Aiming, "AddLeftGroupbox", "Aimbot | Camera & Mouse")
+        AddTab("AimbotTab", Aiming, "AddLeftGroupbox", "Camera Aimbot")
         AddTab("SilentAimbotTab", Aiming, "AddRightGroupbox", "Silent Aimbot")
 
         AddTab("TriggerBotMain", TriggerBot, "AddLeftGroupbox", "TriggerBot")
@@ -226,7 +218,7 @@ local Utils = (function()
         AddTab("WeaponsTab", Weapons, "AddLeftGroupbox", "Weapon Modification")
         AddTab("WeaponsViewTab", Weapons, "AddRightGroupbox", "Camera & view")
 
-        AddTab("RageBotTab", RageBot, "AddLeftGroupbox", "Bot Control [Knife]")
+        AddTab("RageBotTab", RageBot, "AddLeftGroupbox", "Bot Control")
         AddTab("HitConfigurationTab", RageBot, "AddRightGroupbox", "Hit Configuration")
 
         AddTab("SettingsTab", Settings, "AddLeftGroupbox", "Settings")
@@ -240,7 +232,6 @@ end)()
 
 Context.LoadScript("src/Main.luau", "src/Init.luau", {
 	["Start"] = Context["Start"],
-	["Version"] = Context["Version"],
 	["LoadScript"] = Context["LoadScript"],
     ["ExecutorName"] = IsFunction(identifyexecutor) or IsFunction(getexecutorname) or function()
         return "Unknown"
@@ -550,7 +541,7 @@ Context.LoadScript("src/Main.luau", "src/Init.luau", {
 
             Window = {
                 Title = "KAT.lol",
-                Footer = "v" .. Context["Version"] .. " | discord.gg/DsGCKtxxEN",
+                Footer = "discord.gg/DsGCKtxxEN",
                 Position = UDim2.fromOffset(6, 6),
                 Size = UDim2.fromOffset(1000, 520),
                 IconSize = UDim2.fromOffset(30, 30),
@@ -8184,8 +8175,8 @@ Context.LoadScript("src/Main.luau", "src/Init.luau", {
     end,
 
  	["ExecutorFunctions"] = {
-		["isrenderobj"] = IsFunction(isrenderobj) or function()
-            return true
+		["isrenderobj"] = IsFunction(isrenderobj) or function(Object)
+            return Object
         end,
 
         ["newcclosure"] = IsFunction(newcclosure) or function(Closure)
@@ -8199,8 +8190,6 @@ Context.LoadScript("src/Main.luau", "src/Init.luau", {
 
         ["getupvalues"] = IsFunction(getupvalues) or IsFunction(debug.getupvalues),
         ["getupvalue"] = IsFunction(getupvalue) or IsFunction(debug.getupvalue),
-
-        ["getsenv"] = IsFunction(getsenv),
-        ["getconnections"] = IsFunction(getconnections)
+        ["getsenv"] = IsFunction(getsenv)
 	}
 })
